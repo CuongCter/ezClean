@@ -638,13 +638,7 @@ impl EzCleanApp {
                 ui.label(RichText::new("Dọn dẹp & tối ưu Windows").weak());
                 ui.add_space(18.0);
                 for (tab, icon, label) in TABS {
-                    let selected = self.tab == tab;
-                    let text = RichText::new(format!("  {icon}   {label}")).size(15.5);
-                    let resp = ui.add_sized(
-                        [ui.available_width(), 36.0],
-                        egui::SelectableLabel::new(selected, text),
-                    );
-                    if resp.clicked() {
+                    if nav_item(ui, self.tab == tab, icon, label).clicked() {
                         self.tab = tab;
                     }
                     ui.add_space(2.0);
@@ -716,7 +710,7 @@ impl EzCleanApp {
                     "Xoá vĩnh viễn {files} mục ({}).\nThao tác này không thể hoàn tác. File đang được sử dụng sẽ tự động được bỏ qua.",
                     fmt_size(*bytes)
                 ),
-                "🧹 Dọn dẹp",
+                "✨ Dọn dẹp",
             ),
             Confirm::Uninstall(app) => (
                 "Gỡ cài đặt ứng dụng",
@@ -827,140 +821,126 @@ impl EzCleanApp {
             .fold((0u64, 0u64), |a, c| { let t = c.total(); (a.0 + t.0, a.1 + t.1) });
         let en = self.startup.iter().filter(|s| s.enabled).count();
         let bg = self.procs.iter().filter(|g| g.is_background()).count();
+        // Thẻ ổ đĩa
+        let disk_cards: Vec<CardSpec> = self
+            .disks
+            .iter()
+            .map(|d| {
+                let used = d.total.saturating_sub(d.avail);
+                CardSpec {
+                    icon: "💽",
+                    title: format!("Ổ {}", d.mount),
+                    value: format!("{} trống", fmt_size(d.avail)),
+                    sub: format!("Đã dùng {} / {}", fmt_size(used), fmt_size(d.total)),
+                    loading: false,
+                    frac: Some(if d.total > 0 { used as f32 / d.total as f32 } else { 0.0 }),
+                    goto: None,
+                }
+            })
+            .collect();
+
+        // Thẻ thống kê
+        let (total_mem, used_mem) = self.mem;
+        let desk = self.apps.iter().filter(|a| a.kind == AppKind::Desktop).count();
+        let store = self.apps.len() - desk;
+        let app_size: u64 = self.apps.iter().map(|a| a.size).sum();
+        let n_procs: usize = self.procs.iter().map(|g| g.pids.len()).sum();
+        let (svc_val, svc_sub) = match &self.services {
+            Ok(list) => {
+                let third: Vec<&ServiceInfo> = list.iter().filter(|s| !s.is_windows).collect();
+                let running = third.iter().filter(|s| s.state == "Running").count();
+                (format!("{running} đang chạy"), format!("{} dịch vụ bên thứ ba", third.len()))
+            }
+            Err(_) => ("—".into(), "Không đọc được".into()),
+        };
+        let (t_val, t_sub) = match &self.tasks {
+            Ok(list) => {
+                let third: Vec<&TaskInfo> = list.iter().filter(|t| !t.is_microsoft()).collect();
+                let on = third.iter().filter(|t| t.enabled()).count();
+                (format!("{on} đang bật"), format!("{} tác vụ bên thứ ba", third.len()))
+            }
+            Err(_) => ("—".into(), "Không đọc được".into()),
+        };
+        let scanned = self.cats.iter().any(|c| c.scanned);
+        let stat_cards = vec![
+            CardSpec {
+                icon: "🗑",
+                title: "Rác có thể dọn".into(),
+                value: fmt_size(bytes),
+                sub: format!("{files} mục • {} hạng mục", self.cats.len()),
+                loading: !scanned && self.scan_job.is_some(),
+                frac: None,
+                goto: Some(Tab::Cleaner),
+            },
+            CardSpec {
+                icon: "💾",
+                title: "Bộ nhớ RAM".into(),
+                value: format!("{:.0}%", used_mem as f64 * 100.0 / total_mem.max(1) as f64),
+                sub: format!("{} / {}", fmt_size(used_mem), fmt_size(total_mem)),
+                loading: false,
+                frac: Some(used_mem as f32 / total_mem.max(1) as f32),
+                goto: None,
+            },
+            CardSpec {
+                icon: "📦",
+                title: "Ứng dụng đã cài".into(),
+                value: self.apps.len().to_string(),
+                sub: format!("{desk} desktop • {store} Store • {}", fmt_size(app_size)),
+                loading: !self.apps_loaded,
+                frac: None,
+                goto: Some(Tab::Apps),
+            },
+            CardSpec {
+                icon: "🚀",
+                title: "Khởi động cùng Windows".into(),
+                value: format!("{en} đang bật"),
+                sub: format!("Tổng {} mục", self.startup.len()),
+                loading: !self.startup_loaded,
+                frac: None,
+                goto: Some(Tab::Startup),
+            },
+            CardSpec {
+                icon: "📊",
+                title: "Tiến trình".into(),
+                value: n_procs.to_string(),
+                sub: format!("{} ứng dụng • {bg} chạy ngầm", self.procs.len()),
+                loading: !self.procs_loaded,
+                frac: None,
+                goto: Some(Tab::Processes),
+            },
+            CardSpec {
+                icon: "🔧",
+                title: "Dịch vụ".into(),
+                value: svc_val,
+                sub: svc_sub,
+                loading: !self.services_loaded,
+                frac: None,
+                goto: Some(Tab::Services),
+            },
+            CardSpec {
+                icon: "⏰",
+                title: "Tác vụ hẹn giờ".into(),
+                value: t_val,
+                sub: t_sub,
+                loading: !self.tasks_loaded,
+                frac: None,
+                goto: Some(Tab::Tasks),
+            },
+        ];
+
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            // Ổ đĩa
-            ui.label(RichText::new("💽 Ổ đĩa").strong().size(16.0));
-            ui.add_space(4.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(12.0, 12.0);
-                for d in &self.disks {
-                    let used = d.total.saturating_sub(d.avail);
-                    let frac = if d.total > 0 { used as f32 / d.total as f32 } else { 0.0 };
-                    card(
-                        ui,
-                        "💽",
-                        &format!("Ổ {}", d.mount),
-                        format!("{} trống", fmt_size(d.avail)),
-                        format!("Đã dùng {} / {}", fmt_size(used), fmt_size(d.total)),
-                        false,
-                        Some(frac),
-                    );
-                }
-            });
-            ui.add_space(16.0);
-            ui.label(RichText::new("📋 Thống kê").strong().size(16.0));
-            ui.add_space(4.0);
+            section_title(ui, "💽", "Ổ đĩa");
+            if let Some(t) = card_grid(ui, &disk_cards) {
+                goto = Some(t);
+            }
+            ui.add_space(8.0);
+            section_title(ui, "📋", "Thống kê");
+            if let Some(t) = card_grid(ui, &stat_cards) {
+                goto = Some(t);
+            }
 
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(12.0, 12.0);
-
-                // Rác
-                let scanned = self.cats.iter().any(|c| c.scanned);
-                if card(
-                    ui,
-                    "🗑",
-                    "Rác có thể dọn",
-                    fmt_size(bytes),
-                    format!("{files} mục • {} hạng mục", self.cats.len()),
-                    !scanned && self.scan_job.is_some(),
-                    None,
-                )
-                .clicked()
-                {
-                    goto = Some(Tab::Cleaner);
-                }
-
-                // RAM
-                let (total, used) = self.mem;
-                card(
-                    ui,
-                    "🧠",
-                    "Bộ nhớ RAM",
-                    format!("{:.0}%", used as f64 * 100.0 / total.max(1) as f64),
-                    format!("{} / {}", fmt_size(used), fmt_size(total)),
-                    false,
-                    Some(used as f32 / total.max(1) as f32),
-                );
-
-                // Ứng dụng
-                let desk = self.apps.iter().filter(|a| a.kind == AppKind::Desktop).count();
-                let store = self.apps.len() - desk;
-                let size: u64 = self.apps.iter().map(|a| a.size).sum();
-                if card(
-                    ui,
-                    "📦",
-                    "Ứng dụng đã cài",
-                    self.apps.len().to_string(),
-                    format!("{desk} desktop • {store} Store • {}", fmt_size(size)),
-                    !self.apps_loaded,
-                    None,
-                )
-                .clicked()
-                {
-                    goto = Some(Tab::Apps);
-                }
-
-                // Khởi động
-                if card(
-                    ui,
-                    "🚀",
-                    "Khởi động cùng Windows",
-                    format!("{en} đang bật"),
-                    format!("Tổng {} mục", self.startup.len()),
-                    !self.startup_loaded,
-                    None,
-                )
-                .clicked()
-                {
-                    goto = Some(Tab::Startup);
-                }
-
-                // Tiến trình
-                let n: usize = self.procs.iter().map(|g| g.pids.len()).sum();
-                if card(
-                    ui,
-                    "📊",
-                    "Tiến trình",
-                    n.to_string(),
-                    format!("{} ứng dụng • {bg} chạy ngầm", self.procs.len()),
-                    !self.procs_loaded,
-                    None,
-                )
-                .clicked()
-                {
-                    goto = Some(Tab::Processes);
-                }
-
-                // Dịch vụ
-                let (svc_val, svc_sub) = match &self.services {
-                    Ok(list) => {
-                        let third: Vec<&ServiceInfo> = list.iter().filter(|s| !s.is_windows).collect();
-                        let running = third.iter().filter(|s| s.state == "Running").count();
-                        (format!("{running} đang chạy"), format!("{} dịch vụ bên thứ ba", third.len()))
-                    }
-                    Err(_) => ("—".into(), "Không đọc được".into()),
-                };
-                if card(ui, "🔧", "Dịch vụ", svc_val, svc_sub, !self.services_loaded, None).clicked() {
-                    goto = Some(Tab::Services);
-                }
-
-                // Tác vụ hẹn giờ
-                let (t_val, t_sub) = match &self.tasks {
-                    Ok(list) => {
-                        let third: Vec<&TaskInfo> = list.iter().filter(|t| !t.is_microsoft()).collect();
-                        let on = third.iter().filter(|t| t.enabled()).count();
-                        (format!("{on} đang bật"), format!("{} tác vụ bên thứ ba", third.len()))
-                    }
-                    Err(_) => ("—".into(), "Không đọc được".into()),
-                };
-                if card(ui, "⏰", "Tác vụ hẹn giờ", t_val, t_sub, !self.tasks_loaded, None).clicked() {
-                    goto = Some(Tab::Tasks);
-                }
-            });
-
-            ui.add_space(18.0);
-            ui.label(RichText::new("💡 Gợi ý").strong().size(16.0));
-            ui.add_space(4.0);
+            ui.add_space(8.0);
+            section_title(ui, "💡", "Gợi ý");
             let mut tips: Vec<String> = Vec::new();
             if bytes > 200 * 1024 * 1024 {
                 tips.push(format!("Có thể giải phóng khoảng {} trong mục Dọn dẹp.", fmt_size(bytes)));
@@ -1018,7 +998,7 @@ impl EzCleanApp {
             {
                 self.start_scan(&ctx);
             }
-            let label = format!("🧹  Dọn dẹp {} mục ({})", sel_files, fmt_size(sel_bytes));
+            let label = format!("✨  Dọn dẹp {} mục ({})", sel_files, fmt_size(sel_bytes));
             if ui
                 .add_enabled(
                     !scanning && !cleaning && sel_files > 0,
@@ -1611,7 +1591,7 @@ impl EzCleanApp {
                             if g.critical {
                                 ui.label(RichText::new("🛡 Hệ thống").weak());
                             } else if g.has_window {
-                                ui.label("🪟 Có cửa sổ");
+                                ui.label("🖥 Có cửa sổ");
                             } else if g.system {
                                 ui.label(RichText::new("⚙ Nền Windows").weak());
                             } else {
@@ -1930,49 +1910,136 @@ fn notice_frame(ui: &mut egui::Ui, color: Color32, add: impl FnOnce(&mut egui::U
 
 fn card(
     ui: &mut egui::Ui,
-    icon: &str,
-    title: &str,
+    width: f32,
+    c: &CardSpec,
+) -> egui::Response {
+    const CARD_H: f32 = 128.0;
+    const PAD: f32 = 14.0;
+    let clickable = c.goto.is_some();
+    let sense = if clickable { egui::Sense::click() } else { egui::Sense::hover() };
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, CARD_H), sense);
+    let hovered = clickable && resp.hovered();
+    let stroke = if hovered {
+        Stroke::new(1.5_f32, ACCENT)
+    } else {
+        ui.visuals().widgets.noninteractive.bg_stroke
+    };
+    let fill = if hovered { ACCENT.gamma_multiply(0.06) } else { ui.visuals().faint_bg_color };
+    ui.painter().rect(rect, 10.0, fill, stroke);
+
+    let inner = rect.shrink(PAD);
+    let builder = egui::UiBuilder::new()
+        .max_rect(inner)
+        .layout(Layout::top_down(Align::Min));
+    // Khung con vẽ trong vùng thẻ đã cấp, không chiếm thêm chỗ ở hàng cha.
+    let mut child = ui.new_child(builder);
+    {
+        let ui = &mut child;
+        ui.set_clip_rect(inner.intersect(ui.clip_rect()));
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(c.icon).size(16.0));
+            ui.add(egui::Label::new(RichText::new(&c.title).strong()).truncate());
+        });
+        ui.add_space(2.0);
+        if c.loading {
+            ui.horizontal(|ui| {
+                ui.set_min_height(32.0);
+                ui.spinner();
+                ui.label(RichText::new("Đang quét...").weak());
+            });
+        } else {
+            ui.add(egui::Label::new(RichText::new(&c.value).size(24.0).strong().color(ACCENT)).truncate());
+        }
+        match c.frac {
+            Some(f) => {
+                let color = if f > 0.9 { DANGER } else if f > 0.75 { WARN } else { ACCENT };
+                ui.add(egui::ProgressBar::new(f.clamp(0.0, 1.0)).desired_height(6.0).fill(color));
+            }
+            None => ui.add_space(6.0),
+        }
+        ui.add(egui::Label::new(RichText::new(&c.sub).small().weak()).truncate());
+    }
+
+    if hovered {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp
+}
+
+struct CardSpec {
+    icon: &'static str,
+    title: String,
     value: String,
     sub: String,
     loading: bool,
     frac: Option<f32>,
-) -> egui::Response {
-    let frame = egui::Frame::none()
-        .fill(ui.visuals().faint_bg_color)
-        .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
-        .rounding(10.0)
-        .inner_margin(14.0);
-    let resp = frame
-        .show(ui, |ui| {
-            ui.set_width(225.0);
-            ui.set_min_height(100.0);
-            ui.vertical(|ui| {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(icon).size(17.0));
-                    ui.label(RichText::new(title).strong());
-                });
-                ui.add_space(4.0);
-                if loading {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.label(RichText::new("Đang quét...").weak());
-                    });
-                } else {
-                    ui.label(RichText::new(value).size(24.0).strong().color(ACCENT));
+    goto: Option<Tab>,
+}
+
+/// Lưới thẻ tự chia cột theo chiều rộng cửa sổ, thẻ giãn đều cho kín hàng.
+fn card_grid(ui: &mut egui::Ui, cards: &[CardSpec]) -> Option<Tab> {
+    const GAP: f32 = 12.0;
+    const MIN_W: f32 = 230.0;
+    let avail = ui.available_width();
+    let cols = (((avail + GAP) / (MIN_W + GAP)).floor() as usize).max(1);
+    let w = ((avail - GAP * (cols as f32 - 1.0)) / cols as f32).floor();
+    let mut goto = None;
+    for row in cards.chunks(cols) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = GAP;
+            for c in row {
+                if card(ui, w, c).clicked() {
+                    goto = c.goto;
                 }
-                if let Some(f) = frac {
-                    let color = if f > 0.9 { DANGER } else if f > 0.75 { WARN } else { ACCENT };
-                    ui.add(egui::ProgressBar::new(f.clamp(0.0, 1.0)).desired_height(6.0).fill(color));
-                }
-                ui.label(RichText::new(sub).small().weak());
-            });
-        })
-        .response;
-    let resp = resp.interact(egui::Sense::click());
-    if resp.hovered() {
+            }
+        });
+        ui.add_space(GAP);
+    }
+    goto
+}
+
+/// Mục menu bên trái: căn trái, icon thẳng cột, nền xanh khi chọn.
+fn nav_item(ui: &mut egui::Ui, selected: bool, icon: &str, label: &str) -> egui::Response {
+    let w = ui.available_width();
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 38.0), egui::Sense::click());
+    let hovered = resp.hovered();
+    let (bg, fg) = if selected {
+        (ACCENT, Color32::WHITE)
+    } else if hovered {
+        (ACCENT.gamma_multiply(0.10), ui.visuals().strong_text_color())
+    } else {
+        (Color32::TRANSPARENT, ui.visuals().text_color())
+    };
+    let painter = ui.painter();
+    painter.rect_filled(rect, 8.0, bg);
+    let font = egui::FontId::proportional(15.5);
+    let y = rect.center().y;
+    painter.text(
+        egui::pos2(rect.left() + 26.0, y),
+        egui::Align2::CENTER_CENTER,
+        icon,
+        font.clone(),
+        fg,
+    );
+    painter.text(
+        egui::pos2(rect.left() + 48.0, y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        font,
+        fg,
+    );
+    if hovered {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     resp
+}
+
+fn section_title(ui: &mut egui::Ui, icon: &str, text: &str) {
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(icon).size(16.0));
+        ui.label(RichText::new(text).strong().size(16.0));
+    });
+    ui.add_space(4.0);
 }
 
 fn sort_header(ui: &mut egui::Ui, label: &str, key: AppSort, sort: &mut AppSort, asc: &mut bool) {
