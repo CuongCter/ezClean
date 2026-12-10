@@ -1,0 +1,29 @@
+[package]
+name = "ezclean"
+version = "0.1.0"
+edition = "2021"
+description = "ezClean - quét, thống kê và dọn dẹp an toàn cho Windows"
+
+[dependencies]
+eframe = "0.29"
+egui_extras = "0.29"
+winreg = "0.55"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_System_Registry",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_System_Threading",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_ProcessStatus",
+    "Win32_System_SystemInformation",
+    "Win32_Storage_FileSystem",
+] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
