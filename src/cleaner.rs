@@ -182,7 +182,7 @@ pub fn build_categories() -> Vec<Category> {
         let ff_roots = firefox_cache_dirs(&local.join(r"Mozilla\Firefox\Profiles"));
         if !ff_roots.is_empty() {
             let mut c = Category::new(
-                "🦊",
+                "🌐",
                 "Bộ nhớ đệm Firefox",
                 "Chỉ xoá cache2 và startupCache. Không đụng tới mật khẩu, cookie, lịch sử, dấu trang.",
                 ff_roots,
