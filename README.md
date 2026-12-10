@@ -14,6 +14,16 @@
 | 🔧 Dịch vụ | Dịch vụ của bên thứ ba (có tuỳ chọn hiện cả của Windows): dừng/chạy, đổi Tự động / Thủ công / Vô hiệu hoá |
 | ⏰ Tác vụ hẹn giờ | Tác vụ của bên thứ ba trong Task Scheduler: bật/tắt |
 
+## Cài đặt
+
+Chỉ cần chạy `ezClean-Setup.exe`. Lần đầu mở, app hiện hộp thoại **Cài ezClean vào máy**:
+
+- Chép app vào `%LOCALAPPDATA%\Programs\ezClean` (không cần quyền Admin)
+- Tạo biểu tượng ở **Start Menu** và (tuỳ chọn) **Desktop**
+- Đăng ký vào **Cài đặt › Ứng dụng**, gỡ như app bình thường (`ezClean.exe --uninstall`)
+
+Chạy file setup của bản mới hơn sẽ hiện **Cập nhật & mở** để thay bản đã cài. Muốn dùng bản portable thì bấm **Chạy luôn, không cài**.
+
 ## Nguyên tắc an toàn
 
 - Không đi theo symlink/junction. Chỉ xoá file **nằm trong** thư mục gốc của từng hạng mục (có kiểm tra lại trước khi xoá).
@@ -50,6 +60,9 @@ src/
   processes.rs  – tiến trình, phát hiện chạy ngầm
   services.rs   – Windows Services
   tasks.rs      – Scheduled Tasks
+  install.rs    – tự cài đặt / gỡ cài đặt, shortcut, đăng ký Apps & features
+  icon_art.rs   – vẽ icon (dùng cho cửa sổ và icon nhúng trong exe qua build.rs)
+  sysmon.rs     – RAM, ổ đĩa, tiến trình qua Win32 API
   jobs.rs       – chạy tác vụ nền không làm treo giao diện
   util.rs       – tiện ích: PowerShell, UAC, đường dẫn, định dạng
 ```

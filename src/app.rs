@@ -2,6 +2,7 @@
 
 use crate::apps::{self, AppInfo, AppKind, Leftover};
 use crate::cleaner::{self, CatKind, Category, CleanReport};
+use crate::install;
 use crate::jobs::{poll, Job};
 use crate::processes::{self, ProcGroup};
 use crate::services::{self, ServiceInfo};
@@ -140,6 +141,12 @@ pub struct EzCleanApp {
     action_after: Option<After>,
     confirm: Option<Confirm>,
     toast: Option<(String, bool, Instant)>,
+
+    // Tự cài đặt
+    install_prompt: bool,
+    install_exists: bool,
+    install_desktop: bool,
+    install_job: Option<Job<Result<PathBuf, String>>>,
 }
 
 impl EzCleanApp {
@@ -199,6 +206,10 @@ impl EzCleanApp {
             action_after: None,
             confirm: None,
             toast: None,
+            install_prompt: !install::running_installed(),
+            install_exists: install::is_installed(),
+            install_desktop: true,
+            install_job: None,
         };
         app.start_all(&cc.egui_ctx);
         app
@@ -302,6 +313,19 @@ impl EzCleanApp {
     // ------------------------------------------------------------------
 
     fn poll_jobs(&mut self, ctx: &egui::Context) {
+        if let Some(r) = poll(&mut self.install_job) {
+            match r {
+                Ok(exe) => {
+                    if install::launch(&exe) {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    } else {
+                        self.install_prompt = false;
+                        self.toast("Đã cài xong, nhưng không mở được bản đã cài. Hãy mở ezClean từ Start Menu.", true);
+                    }
+                }
+                Err(e) => self.toast(e, true),
+            }
+        }
         if let Some(c) = poll(&mut self.scan_job) {
             self.cats = c;
         }
@@ -485,7 +509,7 @@ impl eframe::App for EzCleanApp {
         self.ui_nav(ctx);
         self.ui_status(ctx);
 
-        let enabled = self.confirm.is_none();
+        let enabled = self.confirm.is_none() && !self.install_prompt;
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::central_panel(&ctx.style())
@@ -506,6 +530,93 @@ impl eframe::App for EzCleanApp {
         self.ui_detail_window(ctx);
         self.ui_leftover_window(ctx);
         self.ui_confirm(ctx);
+        self.ui_install_window(ctx);
+    }
+}
+
+// ----------------------------------------------------------------------
+// Hộp thoại cài đặt (khi chạy exe chưa nằm trong thư mục cài đặt)
+// ----------------------------------------------------------------------
+
+impl EzCleanApp {
+    fn ui_install_window(&mut self, ctx: &egui::Context) {
+        if !self.install_prompt {
+            return;
+        }
+        let installed = self.install_exists;
+        let busy = self.install_job.is_some();
+        let dir = install::install_dir()
+            .map(|d| d.display().to_string())
+            .unwrap_or_default();
+        let mut action: Option<u8> = None;
+        let mut desktop = self.install_desktop;
+        egui::Window::new("Cài đặt ezClean")
+            .id(egui::Id::new("install_dialog"))
+            .title_bar(false)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .default_width(470.0)
+            .frame(
+                egui::Frame::window(&ctx.style())
+                    .inner_margin(22.0)
+                    .rounding(12.0),
+            )
+            .show(ctx, |ui| {
+                ui.set_max_width(470.0);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("✨").size(34.0).color(ACCENT));
+                    ui.vertical(|ui| {
+                        let title = if installed { "Cập nhật ezClean" } else { "Cài ezClean vào máy" };
+                        ui.label(RichText::new(title).size(20.0).strong());
+                        ui.label(RichText::new(format!("Phiên bản {}", install::VERSION)).weak());
+                    });
+                });
+                ui.add_space(10.0);
+                if installed {
+                    ui.label("ezClean đã được cài trên máy này. Bạn có thể cập nhật bản đã cài bằng file này, hoặc mở luôn bản đã cài.");
+                } else {
+                    ui.label("Cài một lần, lần sau chỉ cần bấm vào biểu tượng ezClean ở Start Menu hoặc Desktop. Không cần quyền Admin, có thể gỡ trong Cài đặt › Ứng dụng.");
+                }
+                ui.add_space(4.0);
+                ui.label(RichText::new(format!("📁 {dir}")).small().weak());
+                ui.add_space(6.0);
+                ui.checkbox(&mut desktop, "Tạo biểu tượng trên Desktop");
+                ui.add_space(12.0);
+                ui.horizontal(|ui| {
+                    let label = if installed { "⬆  Cập nhật & mở" } else { "⬇  Cài đặt" };
+                    if ui.add_enabled(!busy, colored_button(label, ACCENT).min_size(egui::vec2(130.0, 32.0))).clicked() {
+                        action = Some(1);
+                    }
+                    if installed && ui.add_enabled(!busy, egui::Button::new("Mở bản đã cài").min_size(egui::vec2(0.0, 32.0))).clicked() {
+                        action = Some(2);
+                    }
+                    if ui.add_enabled(!busy, egui::Button::new("Chạy luôn, không cài").min_size(egui::vec2(0.0, 32.0))).clicked() {
+                        action = Some(3);
+                    }
+                    if busy {
+                        ui.spinner();
+                        ui.label("Đang cài đặt...");
+                    }
+                });
+            });
+        self.install_desktop = desktop;
+        match action {
+            Some(1) => {
+                self.install_job = Some(Job::spawn(ctx, move || install::install(desktop)));
+            }
+            Some(2) => {
+                if let Some(exe) = install::installed_exe() {
+                    if install::launch(&exe) {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    } else {
+                        self.toast("Không mở được bản đã cài", true);
+                    }
+                }
+            }
+            Some(3) => self.install_prompt = false,
+            _ => {}
+        }
     }
 }
 
